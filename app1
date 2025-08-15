@@ -1,0 +1,708 @@
+import React, { useState, useEffect } from 'react';
+
+// Hardcoded initial admin user for demonstration purposes
+const initialUsers = [{ 
+    username: 'admin', 
+    password: 'password', 
+    role: 'admin',
+    permissions: {
+        canManagePeople: true,
+        canManageTasks: true,
+        canViewUndone: true,
+        canViewDone: true,
+        canManageUsers: true
+    }
+}];
+
+// Fixed Google Sheet URL
+const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyrxqxjCUFnh_GphxiJG_Gj3AZ54N79kl-T0fPXiCJD67IoklYZs8xirg3spN1dwd0Mnw/exec';
+
+// This function simulates API calls to the Google Apps Script
+// In a real app, you would replace these with actual fetch calls.
+const api = {
+    fetchUsers: async () => {
+        console.log('Fetching users from server...');
+        // In a real app, you would use `fetch(GOOGLE_SHEET_URL + '?action=getUsers')`
+        try {
+            const response = await fetch(`${GOOGLE_SHEET_URL}?action=getUsers`);
+            if (!response.ok) throw new Error('Network response was not ok');
+            const result = await response.json();
+            return result.users || initialUsers;
+        } catch (error) {
+            console.error('Failed to fetch users:', error);
+            // Fallback to initial users if fetch fails
+            return initialUsers;
+        }
+    },
+    fetchUserData: async (username) => {
+        console.log(`Fetching data for user: ${username}`);
+        // In a real app, you would use `fetch(GOOGLE_SHEET_URL + '?action=getUserData&username=' + username)`
+        try {
+            const response = await fetch(`${GOOGLE_SHEET_URL}?action=getUserData&username=${username}`);
+            if (!response.ok) throw new Error('Network response was not ok');
+            const result = await response.json();
+            return { people: result.people || [], tasks: result.tasks || [] };
+        } catch (error) {
+            console.error('Failed to fetch user data:', error);
+            return { people: [], tasks: [] };
+        }
+    },
+    saveData: async (action, data) => {
+        console.log(`Saving data with action: ${action}`);
+        // In a real app, you would use `fetch` with POST method.
+        try {
+            const response = await fetch(`${GOOGLE_SHEET_URL}?action=${action}`, {
+                method: 'POST',
+                body: JSON.stringify(data),
+                headers: {
+                    'Content-Type': 'application/json'
+                }
+            });
+            if (!response.ok) throw new Error('Network response was not ok');
+            return await response.json();
+        } catch (error) {
+            console.error('Failed to save data:', error);
+            return { success: false, message: 'Failed to save data' };
+        }
+    }
+};
+
+const App = () => {
+    // Main states for the application
+    const [people, setPeople] = useState([]);
+    const [tasks, setTasks] = useState([]);
+    const [view, setView] = useState('login');
+    const [openDropdownTaskId, setOpenDropdownTaskId] = useState(null);
+
+    // Authentication states
+    const [isLoggedIn, setIsLoggedIn] = useState(false);
+    const [currentUser, setCurrentUser] = useState(null);
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [loginError, setLoginError] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+
+    // User management states
+    const [allUsers, setAllUsers] = useState(initialUsers);
+    const [newUsername, setNewUsername] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    const [newUserPermissions, setNewUserPermissions] = useState({
+        canManagePeople: false,
+        canManageTasks: false,
+        canViewUndone: false,
+        canViewDone: false,
+    });
+    const [addUserError, setAddUserError] = useState('');
+
+    // States for form inputs
+    const [newPersonName, setNewPersonName] = useState('');
+    const [newPersonSpecialty, setNewPersonSpecialty] = useState('');
+    const [newTaskTitle, setNewTaskTitle] = useState('');
+    const [newTaskDescription, setNewTaskDescription] = useState('');
+
+    // --- Data Loading and Saving ---
+    useEffect(() => {
+        const fetchAllUsers = async () => {
+            try {
+                setIsLoading(true);
+                const users = await api.fetchUsers();
+                setAllUsers(users);
+                setLoginError('');
+            } catch (e) {
+                setLoginError('خطا در دریافت اطلاعات کاربران.');
+            } finally {
+                setIsLoading(false);
+            }
+        };
+        fetchAllUsers();
+    }, []);
+
+    useEffect(() => {
+        const fetchUserData = async () => {
+            if (isLoggedIn && currentUser) {
+                try {
+                    setIsLoading(true);
+                    const userData = await api.fetchUserData(currentUser.username);
+                    setPeople(userData.people);
+                    setTasks(userData.tasks);
+                } catch (e) {
+                    console.error('Error fetching user data:', e);
+                    setLoginError('خطا در دریافت اطلاعات. دوباره تلاش کنید.');
+                } finally {
+                    setIsLoading(false);
+                }
+            }
+        };
+        fetchUserData();
+    }, [isLoggedIn, currentUser]);
+
+    const savePeople = async () => {
+        if (currentUser) {
+            try {
+                await api.saveData('savePeople', { people, username: currentUser.username });
+            } catch (e) {
+                console.error('Error saving people data:', e);
+            }
+        }
+    };
+    
+    const saveTasks = async () => {
+        if (currentUser) {
+            try {
+                await api.saveData('saveTasks', { tasks, username: currentUser.username });
+            } catch (e) {
+                console.error('Error saving tasks data:', e);
+            }
+        }
+    };
+
+    useEffect(() => { savePeople(); }, [people]);
+    useEffect(() => { saveTasks(); }, [tasks]);
+
+    // --- Authentication and User Management Logic ---
+    const handleLogin = () => {
+        const user = allUsers.find(
+            u => u.username === username && u.password === password
+        );
+        if (user) {
+            setIsLoggedIn(true);
+            setCurrentUser(user);
+            if (user.permissions.canManagePeople) setView('people');
+            else if (user.permissions.canManageTasks) setView('tasks');
+            else if (user.permissions.canViewUndone) setView('undone');
+            else if (user.permissions.canViewDone) setView('done');
+            else setView('login');
+            setLoginError('');
+        } else {
+            setLoginError('رمز صحیح را وارد کنید.');
+        }
+    };
+
+    const handleLogout = () => {
+        setIsLoggedIn(false);
+        setCurrentUser(null);
+        setPeople([]);
+        setTasks([]);
+        setView('login');
+    };
+
+    const handleAddUser = async () => {
+        if (newUsername.trim() === '' || newPassword.trim() === '') {
+            setAddUserError('نام کاربری و رمز عبور نمی‌توانند خالی باشند.');
+            return;
+        }
+        if (allUsers.find(u => u.username === newUsername)) {
+            setAddUserError('این نام کاربری از قبل وجود دارد.');
+            return;
+        }
+        const newUser = { username: newUsername, password: newPassword, role: 'user', permissions: newUserPermissions };
+        const updatedUsers = [...allUsers, newUser];
+        setAllUsers(updatedUsers);
+        setNewUsername('');
+        setNewPassword('');
+        setNewUserPermissions({
+            canManagePeople: false,
+            canManageTasks: false,
+            canViewUndone: false,
+            canViewDone: false,
+        });
+        setAddUserError('');
+        await api.saveData('saveUsers', updatedUsers);
+    };
+
+    // --- Task and People Management Logic ---
+    const addPerson = async () => {
+        if (newPersonName.trim() && newPersonSpecialty.trim()) {
+            const newPerson = {
+                id: Date.now(),
+                name: newPersonName,
+                specialty: newPersonSpecialty,
+                userId: currentUser.username,
+            };
+            const updatedPeople = [...people, newPerson];
+            setPeople(updatedPeople);
+            setNewPersonName('');
+            setNewPersonSpecialty('');
+            await api.saveData('savePeople', { people: updatedPeople, username: currentUser.username });
+        }
+    };
+
+    const addTask = async () => {
+        if (newTaskTitle.trim() && newTaskDescription.trim()) {
+            const newTask = {
+                id: Date.now(),
+                title: newTaskTitle,
+                description: newTaskDescription,
+                status: 'undone',
+                assignedTo: [],
+                plannedDate: '',
+                plannedTime: '',
+                userId: currentUser.username,
+            };
+            const updatedTasks = [...tasks, newTask];
+            setTasks(updatedTasks);
+            setNewTaskTitle('');
+            setNewTaskDescription('');
+            await api.saveData('saveTasks', { tasks: updatedTasks, username: currentUser.username });
+        }
+    };
+
+    const addPersonToTask = async (taskId, personId) => {
+        const updatedTasks = tasks.map(task =>
+            task.id === taskId ? { ...task, assignedTo: [...task.assignedTo, personId] } : task
+        );
+        setTasks(updatedTasks);
+        setOpenDropdownTaskId(null);
+        await api.saveData('saveTasks', { tasks: updatedTasks, username: currentUser.username });
+    };
+
+    const removePersonFromTask = async (taskId, personId) => {
+        const updatedTasks = tasks.map(task =>
+            task.id === taskId ? { ...task, assignedTo: task.assignedTo.filter(id => id !== personId) } : task
+        );
+        setTasks(updatedTasks);
+        await api.saveData('saveTasks', { tasks: updatedTasks, username: currentUser.username });
+    };
+
+    const updateTaskPlanning = async (taskId, field, value) => {
+        const updatedTasks = tasks.map(task =>
+            task.id === taskId ? { ...task, [field]: value } : task
+        );
+        setTasks(updatedTasks);
+        await api.saveData('saveTasks', { tasks: updatedTasks, username: currentUser.username });
+    };
+
+    const markTaskAsDone = async (taskId) => {
+        const updatedTasks = tasks.map(task =>
+            task.id === taskId ? { ...task, status: 'done' } : task
+        );
+        setTasks(updatedTasks);
+        await api.saveData('saveTasks', { tasks: updatedTasks, username: currentUser.username });
+    };
+
+    // Filter tasks based on the current user
+    const undoneTasks = tasks.filter(task => task.status === 'undone' && task.userId === currentUser?.username);
+    const doneTasks = tasks.filter(task => task.status === 'done' && task.userId === currentUser?.username);
+
+    // --- Render Functions ---
+    const renderLoginView = () => (
+        <div className="flex items-center justify-center min-h-screen bg-gray-50 p-4">
+            <div className="w-full max-w-sm bg-white p-8 rounded-xl shadow-lg border-t-4 border-indigo-500">
+                <h2 className="text-3xl font-bold text-center mb-6 text-gray-800">ورود به سیستم</h2>
+                {loginError && <p className="text-center text-red-500 mb-4">{loginError}</p>}
+                <div className="space-y-4">
+                    <input
+                        type="text"
+                        className="w-full p-3 rounded-lg border-2 border-gray-300 focus:border-indigo-500 text-right dir-rtl"
+                        placeholder="نام کاربری"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                    />
+                    <input
+                        type="password"
+                        className="w-full p-3 rounded-lg border-2 border-gray-300 focus:border-indigo-500 text-right dir-rtl"
+                        placeholder="رمز عبور"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleLogin();
+                        }}
+                    />
+                    {isLoading && <p className="text-center text-gray-500">در حال بارگیری اطلاعات...</p>}
+                    <button
+                        className="w-full bg-indigo-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-indigo-700 transition-colors"
+                        onClick={handleLogin}
+                        disabled={isLoading}
+                    >
+                        ورود
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderUserManagementView = () => (
+        <div>
+            <h2 className="text-2xl font-semibold mb-4 text-gray-800">
+                مدیریت کاربران
+            </h2>
+            <div className="bg-gray-100 p-4 rounded-lg shadow-inner mb-6">
+                <h3 className="text-xl font-medium mb-2 text-gray-700">افزودن کاربر جدید</h3>
+                {addUserError && <p className="text-red-500 mb-2">{addUserError}</p>}
+                <input
+                    type="text"
+                    className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                    placeholder="نام کاربری"
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                />
+                <input
+                    type="password"
+                    className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                    placeholder="رمز عبور"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                />
+                
+                <h4 className="text-base font-semibold mt-4 mb-2 text-gray-700">سطوح دسترسی</h4>
+                <div className="grid grid-cols-2 gap-2 text-right dir-rtl">
+                    <label className="flex items-center">
+                        <input
+                            type="checkbox"
+                            className="form-checkbox h-4 w-4 text-indigo-600 rounded"
+                            checked={newUserPermissions.canManagePeople}
+                            onChange={(e) => setNewUserPermissions({ ...newUserPermissions, canManagePeople: e.target.checked })}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">مدیریت نفرات</span>
+                    </label>
+                    <label className="flex items-center">
+                        <input
+                            type="checkbox"
+                            className="form-checkbox h-4 w-4 text-indigo-600 rounded"
+                            checked={newUserPermissions.canManageTasks}
+                            onChange={(e) => setNewUserPermissions({ ...newUserPermissions, canManageTasks: e.target.checked })}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">ثبت کارها</span>
+                    </label>
+                    <label className="flex items-center">
+                        <input
+                            type="checkbox"
+                            className="form-checkbox h-4 w-4 text-indigo-600 rounded"
+                            checked={newUserPermissions.canViewUndone}
+                            onChange={(e) => setNewUserPermissions({ ...newUserPermissions, canViewUndone: e.target.checked })}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">مشاهده کارهای انجام نشده</span>
+                    </label>
+                    <label className="flex items-center">
+                        <input
+                            type="checkbox"
+                            className="form-checkbox h-4 w-4 text-indigo-600 rounded"
+                            checked={newUserPermissions.canViewDone}
+                            onChange={(e) => setNewUserPermissions({ ...newUserPermissions, canViewDone: e.target.checked })}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">مشاهده کارهای انجام شده</span>
+                    </label>
+                </div>
+                
+                <button
+                    className="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors mt-4"
+                    onClick={handleAddUser}
+                >
+                    افزودن کاربر
+                </button>
+            </div>
+            <h3 className="text-xl font-medium mb-2 text-gray-700">لیست کاربران</h3>
+            <ul className="space-y-3">
+                {allUsers.map(user => (
+                    <li key={user.username} className="bg-white p-4 rounded-lg shadow flex justify-between items-center">
+                        <div>
+                            <span className="text-gray-900 font-medium block">{user.username}</span>
+                            <span className="text-sm text-gray-500">نقش: {user.role === 'admin' ? 'مدیر' : 'کاربر عادی'}</span>
+                            {user.role !== 'admin' && (
+                                <div className="mt-2 text-xs text-gray-600 space-x-2 space-x-reverse">
+                                    {user.permissions.canManagePeople && <span>نفرات | </span>}
+                                    {user.permissions.canManageTasks && <span>کارها | </span>}
+                                    {user.permissions.canViewUndone && <span>انجام نشده | </span>}
+                                    {user.permissions.canViewDone && <span>انجام شده</span>}
+                                </div>
+                            )}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+
+    const renderMainAppView = () => {
+        switch (view) {
+            case 'people':
+                return (
+                    <div>
+                        <h2 className="text-2xl font-semibold mb-4 text-gray-800">
+                            بخش ۱: ثبت نفرات و تخصص
+                        </h2>
+                        <div className="bg-gray-100 p-4 rounded-lg shadow-inner mb-6">
+                            <h3 className="text-xl font-medium mb-2 text-gray-700">افزودن فرد جدید</h3>
+                            <input
+                                type="text"
+                                className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                                placeholder="نام و نام خانوادگی"
+                                value={newPersonName}
+                                onChange={(e) => setNewPersonName(e.target.value)}
+                            />
+                            <input
+                                type="text"
+                                className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                                placeholder="تخصص (مثال: برنامه‌نویسی)"
+                                value={newPersonSpecialty}
+                                onChange={(e) => setNewPersonSpecialty(e.target.value)}
+                            />
+                            <button
+                                className="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors"
+                                onClick={addPerson}
+                            >
+                                افزودن
+                            </button>
+                        </div>
+                        <h3 className="text-xl font-medium mb-2 text-gray-700">لیست نفرات</h3>
+                        <ul className="space-y-3">
+                            {people.map(person => (
+                                <li key={person.id} className="bg-white p-4 rounded-lg shadow flex justify-between items-center">
+                                    <span className="text-gray-900 font-medium">{person.name}</span>
+                                    <span className="text-sm text-gray-500">{person.specialty}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                );
+            case 'tasks':
+                return (
+                    <div>
+                        <h2 className="text-2xl font-semibold mb-4 text-gray-800">
+                            بخش ۲: ثبت کارها
+                        </h2>
+                        <div className="bg-gray-100 p-4 rounded-lg shadow-inner mb-6">
+                            <h3 className="text-xl font-medium mb-2 text-gray-700">افزودن کار جدید</h3>
+                            <input
+                                type="text"
+                                className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                                placeholder="عنوان کار"
+                                value={newTaskTitle}
+                                onChange={(e) => setNewTaskTitle(e.target.value)}
+                            />
+                            <textarea
+                                className="w-full p-2 rounded-lg border-2 border-gray-300 focus:border-indigo-500 mb-2 text-right dir-rtl"
+                                placeholder="توضیحات کار"
+                                value={newTaskDescription}
+                                onChange={(e) => setNewTaskDescription(e.target.value)}
+                            ></textarea>
+                            <button
+                                className="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors"
+                                onClick={addTask}
+                            >
+                                افزودن
+                            </button>
+                        </div>
+                        <h3 className="text-xl font-medium mb-2 text-gray-700">لیست تمام کارها</h3>
+                        <ul className="space-y-3">
+                            {tasks.map(task => (
+                                <li key={task.id} className="bg-white p-4 rounded-lg shadow">
+                                    <p className="font-bold text-gray-900">{task.title}</p>
+                                    <p className="text-sm text-gray-500">{task.description}</p>
+                                    <p className="text-xs mt-2 font-semibold">وضعیت: <span className={task.status === 'undone' ? 'text-red-500' : 'text-green-500'}>{task.status === 'undone' ? 'انجام نشده' : 'انجام شده'}</span></p>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                );
+            case 'undone':
+                return (
+                    <div>
+                        <h2 className="text-2xl font-semibold mb-4 text-gray-800">
+                            بخش ۳: کارهای انجام نشده
+                        </h2>
+                        <ul className="space-y-4">
+                            {undoneTasks.length === 0 ? (
+                                <p className="text-gray-500 text-center">کاری برای انجام وجود ندارد.</p>
+                            ) : (
+                                undoneTasks.map(task => (
+                                    <li key={task.id} className="bg-white p-5 rounded-xl shadow-lg border-b-4 border-red-500">
+                                        <p className="font-bold text-lg text-gray-900 mb-1">{task.title}</p>
+                                        <p className="text-gray-600 mb-3">{task.description}</p>
+                                        
+                                        <div className="mt-4 p-3 bg-gray-100 rounded-lg flex items-center justify-between space-x-4 space-x-reverse">
+                                            <div className="flex items-center space-x-2 space-x-reverse">
+                                                <label className="text-sm text-gray-600 ml-2">تاریخ:</label>
+                                                <input
+                                                    type="text"
+                                                    value={task.plannedDate}
+                                                    onChange={(e) => updateTaskPlanning(task.id, 'plannedDate', e.target.value)}
+                                                    className="p-2 rounded-lg border-2 border-gray-300 text-sm text-right dir-rtl"
+                                                    placeholder="مثال: ۱۴۰۳/۰۵/۲۵"
+                                                />
+                                            </div>
+                                            <div className="flex items-center space-x-2 space-x-reverse">
+                                                <label className="text-sm text-gray-600 ml-2">ساعت:</label>
+                                                <input
+                                                    type="time"
+                                                    value={task.plannedTime}
+                                                    onChange={(e) => updateTaskPlanning(task.id, 'plannedTime', e.target.value)}
+                                                    className="p-2 rounded-lg border-2 border-gray-300 text-sm"
+                                                />
+                                            </div>
+                                        </div>
+                                        
+                                        <div className="flex items-center justify-between mt-4">
+                                            <div className="flex items-center space-x-2 space-x-reverse">
+                                                <label className="text-sm text-gray-600 ml-2">تخصیص به:</label>
+                                                {/* Display assigned people with a remove button */}
+                                                {task.assignedTo.map(personId => {
+                                                    const person = people.find(p => p.id === personId);
+                                                    return (
+                                                        <div key={personId} className="flex items-center bg-gray-200 text-gray-800 rounded-full px-3 py-1 text-xs">
+                                                            {person?.name}
+                                                            <button
+                                                                onClick={() => removePersonFromTask(task.id, personId)}
+                                                                className="mr-1 text-red-500 hover:text-red-700"
+                                                            >
+                                                                &times;
+                                                            </button>
+                                                        </div>
+                                                    );
+                                                })}
+                                                
+                                                {/* + Button and dropdown */}
+                                                <div className="relative">
+                                                    <button
+                                                        className="bg-green-500 text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold hover:bg-green-600 transition-colors"
+                                                        onClick={() => setOpenDropdownTaskId(task.id)}
+                                                    >
+                                                        +
+                                                    </button>
+                                                    {openDropdownTaskId === task.id && (
+                                                        <div className="absolute top-full right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-20 overflow-hidden">
+                                                            <ul className="py-1">
+                                                                {people
+                                                                    .filter(p => !task.assignedTo.includes(p.id))
+                                                                    .map(person => (
+                                                                        <li
+                                                                            key={person.id}
+                                                                            className="px-4 py-2 hover:bg-gray-100 cursor-pointer text-right dir-rtl"
+                                                                            onClick={() => addPersonToTask(task.id, person.id)}
+                                                                        >
+                                                                            {person.name} ({person.specialty})
+                                                                        </li>
+                                                                    ))}
+                                                            </ul>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <button
+                                                className="bg-green-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-green-600 transition-colors text-sm"
+                                                onClick={() => markTaskAsDone(task.id)}
+                                                disabled={task.assignedTo.length === 0}
+                                            >
+                                                انجام شد
+                                            </button>
+                                        </div>
+                                    </li>
+                                ))
+                            )}
+                        </ul>
+                    </div>
+                );
+            case 'done':
+                return (
+                    <div>
+                        <h2 className="text-2xl font-semibold mb-4 text-gray-800">
+                            بخش ۴: کارهای انجام شده
+                        </h2>
+                        <ul className="space-y-4">
+                            {doneTasks.length === 0 ? (
+                                <p className="text-gray-500 text-center">کاری انجام نشده است.</p>
+                            ) : (
+                                doneTasks.map(task => {
+                                    const assignedPeople = task.assignedTo.map(personId =>
+                                        people.find(p => p.id === personId)
+                                    ).filter(Boolean);
+                                    return (
+                                        <li key={task.id} className="bg-white p-5 rounded-xl shadow-lg border-b-4 border-green-500">
+                                            <p className="font-bold text-lg text-gray-900 mb-1">{task.title}</p>
+                                            <p className="text-gray-600 mb-3">{task.description}</p>
+                                            
+                                            {(task.plannedDate || task.plannedTime) && (
+                                                <div className="mt-4 p-3 bg-gray-100 rounded-lg flex items-center space-x-4 space-x-reverse">
+                                                    {task.plannedDate && <span className="text-sm text-gray-700">تاریخ: <span className="font-bold">{task.plannedDate}</span></span>}
+                                                    {task.plannedTime && <span className="text-sm text-gray-700">ساعت: <span className="font-bold">{task.plannedTime}</span></span>}
+                                                </div>
+                                            )}
+
+                                            {assignedPeople.length > 0 && (
+                                                <div className="mt-4 p-3 bg-green-50 rounded-lg">
+                                                    <span className="text-sm text-green-700">
+                                                        انجام شده توسط: <span className="font-bold">{assignedPeople.map(p => p.name).join(', ')}</span>
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </li>
+                                    );
+                                })
+                            )}
+                        </ul>
+                    </div>
+                );
+            case 'manageUsers':
+                return renderUserManagementView();
+            default:
+                return null;
+        }
+    };
+
+    return (
+        <div className="min-h-screen bg-gray-50 font-sans">
+            {isLoggedIn ? (
+                <>
+                    <div className="bg-indigo-600 text-white p-4 shadow-lg sticky top-0 z-10">
+                        <nav className="flex justify-around items-center max-w-2xl mx-auto">
+                            {currentUser?.permissions?.canManagePeople && (
+                                <button
+                                    className={`text-center font-bold px-3 py-2 rounded-full transition-all ${view === 'people' ? 'bg-indigo-700' : 'bg-transparent hover:bg-indigo-500'}`}
+                                    onClick={() => setView('people')}
+                                >
+                                    نفرات
+                                </button>
+                            )}
+                            {currentUser?.permissions?.canManageTasks && (
+                                <button
+                                    className={`text-center font-bold px-3 py-2 rounded-full transition-all ${view === 'tasks' ? 'bg-indigo-700' : 'bg-transparent hover:bg-indigo-500'}`}
+                                    onClick={() => setView('tasks')}
+                                >
+                                    ثبت کار
+                                </button>
+                            )}
+                            {currentUser?.permissions?.canViewUndone && (
+                                <button
+                                    className={`text-center font-bold px-3 py-2 rounded-full transition-all ${view === 'undone' ? 'bg-indigo-700' : 'bg-transparent hover:bg-indigo-500'}`}
+                                    onClick={() => setView('undone')}
+                                >
+                                    کارهای انجام نشده
+                                </button>
+                            )}
+                            {currentUser?.permissions?.canViewDone && (
+                                <button
+                                    className={`text-center font-bold px-3 py-2 rounded-full transition-all ${view === 'done' ? 'bg-indigo-700' : 'bg-transparent hover:bg-indigo-500'}`}
+                                    onClick={() => setView('done')}
+                                >
+                                    کارهای انجام شده
+                                </button>
+                            )}
+                            {currentUser?.permissions?.canManageUsers && (
+                                <button
+                                    className={`text-center font-bold px-3 py-2 rounded-full transition-all ${view === 'manageUsers' ? 'bg-indigo-700' : 'bg-transparent hover:bg-indigo-500'}`}
+                                    onClick={() => setView('manageUsers')}
+                                >
+                                    مدیریت کاربران
+                                </button>
+                            )}
+                            <button
+                                className="text-center font-bold px-3 py-2 rounded-full bg-red-500 hover:bg-red-600 transition-colors"
+                                onClick={handleLogout}
+                            >
+                                خروج
+                            </button>
+                        </nav>
+                    </div>
+                    
+                    <main className="p-6 max-w-2xl mx-auto">
+                        {renderMainAppView()}
+                    </main>
+                </>
+            ) : (
+                renderLoginView()
+            )}
+        </div>
+    );
+};
+
+export default App;
